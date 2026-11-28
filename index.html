@@ -562,6 +562,35 @@
       .card img { width: 100%; height: 140px; }
     }
 
+    /* ===== 詳細ページ：前後移動 ===== */
+    .detail-pager {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-top: 2.5rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid #e8e4de;
+    }
+    .pager-btn {
+      flex: 1;
+      max-width: 260px;
+      background: #f9f7f4;
+      border: 1px solid #d8d4ce;
+      color: #1a6e3e;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      font-family: 'Noto Sans JP', sans-serif;
+      cursor: pointer;
+      transition: border-color .2s;
+    }
+    .pager-btn:hover:not(:disabled) { border-color: #2d9e5f; }
+    .pager-btn:disabled { opacity: .4; cursor: default; }
+    .pager-btn.next { text-align: right; }
+    .pager-count { font-size: 12px; color: #888; white-space: nowrap; }
+
     /* ===== イベント ===== */
     #panel-events { background: #fff; }
     .events-empty {
@@ -1117,6 +1146,12 @@
 
       <div class="detail-body lang-ja" id="detail-body-ja"></div>
       <div class="detail-body lang-en" id="detail-body-en"></div>
+
+      <div class="detail-pager">
+        <button class="pager-btn" id="pager-prev" type="button"><span class="lang-ja">← 前の報告</span><span class="lang-en">← Previous</span></button>
+        <span class="pager-count" id="pager-count"></span>
+        <button class="pager-btn next" id="pager-next" type="button"><span class="lang-ja">次の報告 →</span><span class="lang-en">Next →</span></button>
+      </div>
     </div>
   </section>
   
@@ -1240,9 +1275,9 @@
           For inquiries about joining Japan MAB Youth or our events, please contact us at the email address below.
         </p>
         <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
-          <span style="font-size:16px; font-weight:500; color:#1a1a1a; user-select:all;">japanmabyouth@gmail.com</span>
+          <span style="font-size:16px; font-weight:500; color:#1a1a1a; user-select:all;">japanmabyouth [at] gmail.com</span>
           <button type="button" class="submit-btn" style="padding:8px 16px; font-size:13px;"
-            onclick="navigator.clipboard.writeText('japanmabyouth@gmail.com'); this.textContent='✓';">
+            onclick="navigator.clipboard.writeText(['japanmabyouth', 'gmail.com'].join('@')); this.textContent='✓';">
             <span class="lang-ja">コピー</span><span class="lang-en">Copy</span>
           </button>
         </div>
@@ -1532,7 +1567,7 @@
 
     let detailSlideTimer = null;
 
-    function showDetail(id) {
+    function renderDetail(id) {
       const d = activityDetails[id];
       if (!d) return;
 
@@ -1570,20 +1605,87 @@
         }, 3500);
       }
 
+      setupPager(id);
+
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
       document.getElementById('panel-detail').classList.add('active');
       document.getElementById('tabbar-wrap').style.display = 'none';
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    function hideDetail() {
+    // 一覧で現在表示中（絞り込み後）の報告ID。詳細記事がない報告は除外
+    function reportIdsInList(onlyVisible) {
+      return [...document.querySelectorAll('#activity-cards .card[data-id]')]
+        .filter(c => activityDetails[c.dataset.id] && (!onlyVisible || !c.classList.contains('is-hidden')))
+        .map(c => c.dataset.id);
+    }
+
+    function setupPager(id) {
+      let list = reportIdsInList(true);
+      if (!list.includes(id)) list = reportIdsInList(false);
+      const idx = list.indexOf(id);
+      const prevBtn = document.getElementById('pager-prev');
+      const nextBtn = document.getElementById('pager-next');
+      prevBtn.disabled = idx <= 0;
+      nextBtn.disabled = idx === -1 || idx >= list.length - 1;
+      document.getElementById('pager-count').textContent = idx === -1 ? '' : (idx + 1) + ' / ' + list.length;
+      prevBtn.onclick = () => goToReport(list[idx - 1]);
+      nextBtn.onclick = () => goToReport(list[idx + 1]);
+    }
+
+    // 詳細ページ内の前後移動：履歴は増やさず、戻るボタンで一覧に戻れるようにする
+    function goToReport(id) {
+      const fromList = !!(history.state && history.state.fromList);
+      history.replaceState({ report: id, fromList: fromList }, '', '#report=' + encodeURIComponent(id));
+      renderDetail(id);
+    }
+
+    // 一覧から報告を開く（履歴を追加するため、ブラウザの戻るボタンで一覧に戻れる）
+    function showDetail(id) {
+      if (!activityDetails[id]) return;
+      history.pushState({ report: id, fromList: true }, '', '#report=' + encodeURIComponent(id));
+      renderDetail(id);
+    }
+
+    function closeDetailView() {
       if (detailSlideTimer) {
         clearInterval(detailSlideTimer);
         detailSlideTimer = null;
       }
       document.getElementById('tabbar-wrap').style.display = '';
       showTab('activities');
-    }  
+    }
+
+    // 「一覧に戻る」ボタン
+    function hideDetail() {
+      if (history.state && history.state.fromList) {
+        history.back(); // popstate で一覧に戻る
+      } else {
+        history.replaceState(null, '', location.pathname + location.search);
+        closeDetailView();
+      }
+    }
+
+    // ブラウザの戻る／進むボタン
+    window.addEventListener('popstate', () => {
+      const st = history.state;
+      if (st && st.report && activityDetails[st.report]) {
+        renderDetail(st.report);
+      } else if (document.getElementById('panel-detail').classList.contains('active')) {
+        closeDetailView();
+      }
+    });
+
+    // #report=ID 付きの直接リンクで開いた場合
+    (function openFromHash() {
+      const m = location.hash.match(/^#report=(.+)$/);
+      const id = m ? decodeURIComponent(m[1]) : null;
+      if (id && activityDetails[id]) {
+        history.replaceState({ report: id, fromList: false }, '', '#report=' + encodeURIComponent(id));
+        renderDetail(id);
+      }
+    })();
+
   // --- 私たちについて: 集合写真スライドショー ---
     document.querySelectorAll('.about-slideshow').forEach(wrap => {
       const imgs = wrap.querySelectorAll('img');
